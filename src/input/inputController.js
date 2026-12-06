@@ -10,6 +10,8 @@ export class InputController {
     this.listeners = new Map();
     this.target = target;
     this.onKeyDown = (event) => {
+      // Leave keys alone while a form control (e.g. the runway picker) has focus.
+      if (event.target?.closest?.('select, input, textarea')) return;
       if (BOUND_KEYS.has(event.code)) event.preventDefault();
       this.pressed.add(event.code);
       this.emit(event.code);

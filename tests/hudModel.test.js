@@ -33,6 +33,27 @@ describe('buildHudModel', () => {
   });
 });
 
+describe('buildHudModel with Melbourne settings', () => {
+  it('shows magnetic heading, flaps and wind', () => {
+    const m = buildHudModel(
+      createAircraftState({
+        heading: degToRad(171.6),
+        flapIndex: 1,
+        wind: { x: 0, z: -5 }, // air moving north: a southerly
+      }),
+      { magneticVariation: degToRad(11.6), flaps: [{ degrees: 0 }, { degrees: 10 }] },
+    );
+    expect(m.headingDeg).toBe(160);
+    expect(m.flapsDeg).toBe(10);
+    expect(m.windFromDeg).toBe(168); // 180 true minus 11.6 variation, rounded
+    expect(m.windKnots).toBe(10);
+  });
+
+  it('reports calm wind', () => {
+    expect(buildHudModel(createAircraftState()).windFromDeg).toBeNull();
+  });
+});
+
 describe('formatHeading', () => {
   it('pads to three digits', () => {
     expect(formatHeading(7)).toBe('007');

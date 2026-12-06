@@ -1,7 +1,8 @@
 # Pilot Simulator
 
-A browser-based flight simulator focused on one thing: **flying your first takeoff**.
-Line up on the runway, add power, rotate at the right speed and climb out to 300 ft.
+A browser-based flight simulator focused on one thing: **flying your first takeoff**, from
+Melbourne Airport (Tullamarine, YMML). Pick a runway and the weather, line up, add power,
+rotate at the right speed and climb out to 400 ft on runway heading.
 It runs entirely in the browser (Three.js + Vite) and deploys as a static site to GitHub Pages
 (or GitLab Pages).
 
@@ -53,13 +54,17 @@ npm run build:single # single self-contained HTML file in dist-single/ (for prev
 ```
 src/
   sim/          Pure simulation code, no DOM or Three.js (fully unit-tested)
-    aircraft.js       Point-mass flight model: lift, drag, thrust, ground roll, stall, crashes
+    aircraft.js       Point-mass flight model: lift, drag, thrust, flaps, trim, wind, ground roll, stall, crashes
     aircraftConfig.js Performance numbers for the trainer aircraft
-    airport.js        Runway geometry
+    airport.js        Melbourne Airport data, lat/lon projection, runway coordinate frames
+    atmosphere.js     ISA air density by altitude
+    wind.js           Wind and gusts, headwind/crosswind components
+    scenarios.js      Runway and weather presets
     mission.js        Takeoff challenge state machine (ready, rolling, airborne, success, failed)
     units.js          SI/aviation unit conversions
   input/        Keyboard and touch input mapped to normalised controls
-  render/       Three.js scene: world/runway, aircraft model, camera rig
+  render/       Three.js scene: sky, airport (runways, markings, lights, terminal), region, aircraft, cameras
+  audio/        Synthesised engine and wind sound (Web Audio, no audio files)
   ui/           HUD (DOM overlay + attitude indicator) and its view model
   main.js       Wires everything together; fixed 120 Hz physics step, render on animation frame
 tests/          Vitest unit tests for sim, input mapping and HUD formatting
@@ -76,8 +81,11 @@ Design choices:
 ### Flight model in short
 
 The aircraft is a point mass with an attitude. Lift and drag come from the angle of attack
-(pitch minus flight path angle) with a linear lift curve that drops past 15°. Thrust fades with
-airspeed. On the ground, rolling or braking friction acts on the weight not yet carried by the
+(pitch minus flight path angle) with a linear lift curve that drops past 15°; flaps add lift and
+drag. Thrust fades with airspeed, and air density (and engine power) follows the standard
+atmosphere at the airport's elevation. Wind moves the air mass: a headwind gives airspeed before
+the wheels roll, a crosswind weathervanes the aircraft on the runway and drifts it in the air,
+and gusts change airspeed suddenly. On the ground, rolling or braking friction acts on the weight not yet carried by the
 wings, and the aircraft leaves the ground when lift exceeds weight. In the air it is stable
 around a trimmed climb attitude, banking turns it, and touching down too hard or too banked is a
 crash. Tune the numbers in `src/sim/aircraftConfig.js`.
@@ -102,9 +110,9 @@ in **Settings → General → Visibility** if the project is private.
 
 ## Roadmap ideas
 
-- Engine and wind sound, crosswind and gusts
-- Flaps, trim and a takeoff checklist
-- Landing challenge and free-flight mode
+- Takeoff checklist and ATC-style clearances
+- Landing challenge (with working PAPI lights) and free-flight mode
+- Live weather from the current Melbourne METAR
 - Leaderboard for shortest takeoff roll
 
 ## License

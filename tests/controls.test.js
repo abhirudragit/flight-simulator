@@ -8,6 +8,7 @@ describe('mapControls', () => {
       roll: 0,
       yaw: 0,
       throttleDelta: 0,
+      trim: 0,
       brake: false,
     });
   });
@@ -28,6 +29,8 @@ describe('mapControls', () => {
     expect(c.yaw).toBe(1);
     expect(c.brake).toBe(true);
     expect(mapControls(new Set(['Minus'])).throttleDelta).toBe(-1);
+    expect(mapControls(new Set(['Period'])).trim).toBe(1);
+    expect(mapControls(new Set(['Comma'])).trim).toBe(-1);
   });
 
   it('lists every bound key', () => {
