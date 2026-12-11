@@ -11,11 +11,17 @@ export const KEY_BINDINGS = Object.freeze({
   rollRight: ['KeyD', 'ArrowRight'],
   yawLeft: ['KeyQ'],
   yawRight: ['KeyE'],
+  trimNoseDown: ['Comma', 'Home'],
+  trimNoseUp: ['Period', 'End'],
   brake: ['KeyB', 'Space'],
 });
 
 /** Every key code the simulator listens to (so the page can suppress scrolling). */
-export const BOUND_KEYS = new Set(Object.values(KEY_BINDINGS).flat());
+export const BOUND_KEYS = new Set([
+  ...Object.values(KEY_BINDINGS).flat(),
+  'BracketLeft',
+  'BracketRight',
+]);
 
 const held = (pressed, action) => KEY_BINDINGS[action].some((code) => pressed.has(code));
 const axis = (pressed, negative, positive) =>
@@ -31,6 +37,7 @@ export function mapControls(pressed) {
     roll: axis(pressed, 'rollLeft', 'rollRight'),
     yaw: axis(pressed, 'yawLeft', 'yawRight'),
     throttleDelta: axis(pressed, 'throttleDown', 'throttleUp'),
+    trim: axis(pressed, 'trimNoseDown', 'trimNoseUp'),
     brake: held(pressed, 'brake'),
   };
 }

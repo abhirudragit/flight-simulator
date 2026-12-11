@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { RUNWAYS } from '../sim/airport.js';
+
+const DEFAULT_FOV = 60;
 
 export const CAMERA_MODES = Object.freeze(['chase', 'cockpit', 'tower']);
 
@@ -18,6 +21,12 @@ export class CameraRig {
     return CAMERA_MODES[this.modeIndex];
   }
 
+  setFov(fov) {
+    if (Math.abs(this.camera.fov - fov) < 0.01) return;
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
   nextMode() {
     this.modeIndex = (this.modeIndex + 1) % CAMERA_MODES.length;
     this.initialised = false;
@@ -30,6 +39,8 @@ export class CameraRig {
     // In the cockpit view the airframe would block the windscreen, so it is hidden.
     root.visible = this.mode !== 'cockpit';
 
+    if (this.mode !== 'tower') this.setFov(DEFAULT_FOV);
+
     if (this.mode === 'cockpit') {
       this.camera.position.copy(cockpitOffset).applyMatrix4(root.matrixWorld);
       this.tmp.set(0, cockpitOffset.y - 0.15, cockpitOffset.z - 50).applyMatrix4(root.matrixWorld);
@@ -40,8 +51,15 @@ export class CameraRig {
 
     this.camera.up.set(0, 1, 0);
     if (this.mode === 'tower') {
-      this.camera.position.set(-70, 30, -340);
+      // From the control tower cab, east of the main runway.
+      const tower = RUNWAYS['34'].toWorld(2450, 680);
+      this.camera.position.set(tower.x, 79, tower.z); // just above the cab roof
       this.camera.lookAt(root.position);
+      // Zoom like binoculars so the aircraft stays a sensible size on screen.
+      const distance = this.camera.position.distanceTo(root.position);
+      this.setFov(
+        THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(30 / distance)), 4, 60),
+      );
       return;
     }
 

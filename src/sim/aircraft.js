@@ -1,13 +1,16 @@
-import { AIR_DENSITY, GRAVITY, TRAINER } from './aircraftConfig.js';
+import { GRAVITY, TRAINER } from './aircraftConfig.js';
+import { airDensity } from './atmosphere.js';
 import { clamp, wrapAngle } from './units.js';
+import { CALM, headingVector, windAt, windComponents } from './wind.js';
 
 /**
- * Point-mass flight model.
+ * Point-mass flight model with a simple attitude model.
  *
- * Coordinates: x is right (east), z is backwards (south), so the runway heading
- * (heading = 0) points towards -z. Altitude is height of the wheels above ground.
- * Angles are radians: pitch positive nose-up, roll positive right-wing-down,
- * heading positive turning right. `flightPath` is the climb angle of the velocity.
+ * World axes: x east, z south (north is -z); altitude is wheel height above the runway.
+ * Angles are radians: heading is true (0 north, positive turning right), pitch positive
+ * nose-up, roll positive right-wing-down, `flightPath` is the climb angle of the velocity
+ * through the air. `speed` is true airspeed; `groundSpeed` is speed over the runway while
+ * rolling. Wind moves the air mass, so in flight the aircraft drifts with it.
  */
 
 /** @returns {import('./types.js').AircraftState} */
@@ -17,42 +20,54 @@ export function createAircraftState(overrides = {}) {
     z: 0,
     altitude: 0,
     speed: 0,
+    groundSpeed: 0,
     flightPath: 0,
     heading: 0,
     pitch: 0,
     roll: 0,
     throttle: 0,
+    flapIndex: 0,
+    trim: 0,
     onGround: true,
     crashed: false,
     crashReason: null,
     stalling: false,
     time: 0,
+    wind: { x: 0, z: 0 },
     ...overrides,
   };
 }
 
+/** Default environment: calm air at sea level. */
+export const SEA_LEVEL_CALM = Object.freeze({ wind: CALM, elevation: 0 });
+
 /** Lift coefficient for an angle of attack, with a simple post-stall drop-off. */
-export function liftCoefficient(alpha, config = TRAINER) {
+export function liftCoefficient(alpha, config = TRAINER, flapIndex = 0) {
   const { liftCoefficientZero, liftSlope, stallAngle } = config;
+  const flapLift = config.flaps[flapIndex]?.lift ?? 0;
   const limited = clamp(alpha, -stallAngle, stallAngle);
-  const linear = liftCoefficientZero + liftSlope * limited;
+  const linear = liftCoefficientZero + flapLift + liftSlope * limited;
   if (Math.abs(alpha) <= stallAngle) return linear;
   const beyond = Math.abs(alpha) - stallAngle;
   return linear * Math.max(0.55, 1 - beyond * 3);
 }
 
 /** Aerodynamic and propulsive forces for the current state, in newtons. */
-export function computeForces(state, config = TRAINER) {
+export function computeForces(state, config = TRAINER, env = SEA_LEVEL_CALM) {
   const alpha = state.pitch - state.flightPath;
-  const dynamicPressure = 0.5 * AIR_DENSITY * state.speed * state.speed;
-  const cl = liftCoefficient(alpha, config);
-  const cd = config.zeroLiftDrag + config.inducedDragFactor * cl * cl;
+  const density = airDensity(env.elevation + state.altitude);
+  const dynamicPressure = 0.5 * density * state.speed * state.speed;
+  const cl = liftCoefficient(alpha, config, state.flapIndex);
+  const flapDrag = config.flaps[state.flapIndex]?.drag ?? 0;
+  const cd = config.zeroLiftDrag + flapDrag + config.inducedDragFactor * cl * cl;
   const thrustScale = Math.max(0, 1 - state.speed / config.thrustFalloffSpeed);
+  // Engine power falls off with air density, like a normally aspirated piston engine.
+  const powerScale = density / 1.225;
   return {
     alpha,
     lift: dynamicPressure * config.wingArea * cl,
     drag: dynamicPressure * config.wingArea * cd,
-    thrust: state.throttle * config.maxThrust * thrustScale,
+    thrust: state.throttle * config.maxThrust * thrustScale * powerScale,
     weight: config.mass * GRAVITY,
   };
 }
@@ -62,57 +77,65 @@ export function controlAuthority(speed, config = TRAINER) {
   return clamp((speed / config.fullControlSpeed) ** 2, 0, 1);
 }
 
+/** Returns a new state with the flaps moved to `index` (clamped to the available range). */
+export function setFlaps(state, index, config = TRAINER) {
+  return { ...state, flapIndex: clamp(Math.round(index), 0, config.flaps.length - 1) };
+}
+
 const NEUTRAL_CONTROLS = Object.freeze({
   pitch: 0,
   roll: 0,
   yaw: 0,
   throttleDelta: 0,
+  trim: 0,
   brake: false,
 });
 
 /**
  * Advances the simulation by `dt` seconds and returns a new state object.
- * `controls` values are in -1..1 (pitch: positive is nose-up, roll/yaw: positive is right).
+ * `controls` values are in -1..1 (pitch: positive is nose-up, roll/yaw/trim: positive is
+ * right / nose-up). `env` holds the wind and the airport elevation.
  */
-export function stepAircraft(previous, controls = NEUTRAL_CONTROLS, dt, config = TRAINER) {
+export function stepAircraft(
+  previous,
+  controls = NEUTRAL_CONTROLS,
+  dt,
+  config = TRAINER,
+  env = SEA_LEVEL_CALM,
+) {
   if (previous.crashed) return previous;
   const c = { ...NEUTRAL_CONTROLS, ...controls };
   const s = { ...previous, time: previous.time + dt };
 
   s.throttle = clamp(s.throttle + c.throttleDelta * config.throttleRate * dt, 0, 1);
-
-  const authority = controlAuthority(s.speed, config);
-  const f = computeForces(s, config);
-  const { mass } = config;
+  s.trim = clamp(s.trim + c.trim * config.trimRate * dt, ...config.trimRange);
+  s.wind = windAt(env.wind, s.time);
 
   if (s.onGround) {
-    stepOnGround(s, c, f, authority, dt, config);
+    stepOnGround(s, c, dt, config, env);
   } else {
-    stepInAir(s, c, f, authority, dt, config);
+    stepInAir(s, previous, c, dt, config, env);
   }
 
-  const horizontalSpeed = s.speed * Math.cos(s.flightPath);
-  s.x += Math.sin(s.heading) * horizontalSpeed * dt;
-  s.z -= Math.cos(s.heading) * horizontalSpeed * dt;
-
-  if (!s.onGround) {
-    s.altitude += s.speed * Math.sin(s.flightPath) * dt;
-    if (s.altitude <= 0) {
-      // Just after liftoff the flight path is still level; only a descent is a touchdown.
-      if (s.flightPath < 0) touchDown(s, previous, config);
-      else s.altitude = 0;
-    }
+  if (!s.onGround && s.altitude <= 0) {
+    // Just after liftoff the flight path is still level; only a descent is a touchdown.
+    if (s.flightPath < 0) touchDown(s, previous, config);
+    else s.altitude = 0;
   }
 
-  s.stalling = !s.onGround && f.alpha > config.stallAngle;
-  s.lastForces = { ...f, mass };
+  s.stalling = !s.onGround && s.pitch - s.flightPath > config.stallAngle;
   return s;
 }
 
-function stepOnGround(s, c, f, authority, dt, config) {
+function stepOnGround(s, c, dt, config, env) {
   s.flightPath = 0;
   s.roll = 0;
   s.altitude = 0;
+
+  const { headwind, crosswindFromRight } = windComponents(s.wind, s.heading);
+  s.speed = Math.max(0, s.groundSpeed + headwind);
+  const f = computeForces(s, config, env);
+  const authority = controlAuthority(s.speed, config);
 
   // Elevator raises the nose once there is enough airflow; otherwise the nose wheel settles.
   if (c.pitch > 0) {
@@ -129,22 +152,39 @@ function stepOnGround(s, c, f, authority, dt, config) {
   const verticalLift = f.lift + f.thrust * Math.sin(f.alpha);
   const normalForce = Math.max(0, f.weight - verticalLift);
   const frictionCoefficient = c.brake ? config.brakeFriction : config.rollingFriction;
-  const friction = s.speed > 0.01 ? frictionCoefficient * normalForce : 0;
+  const friction = s.groundSpeed > 0.01 ? frictionCoefficient * normalForce : 0;
   const acceleration = (f.thrust * Math.cos(f.alpha) - f.drag - friction) / config.mass;
-  s.speed = Math.max(0, s.speed + acceleration * dt);
+  s.groundSpeed = Math.max(0, s.groundSpeed + acceleration * dt);
+  s.speed = Math.max(0, s.groundSpeed + headwind);
 
-  // Nose-wheel steering, effective even at low speed, fading in from standstill.
+  // Nose-wheel steering, plus the crosswind trying to weathervane the aircraft into wind.
   const steer = clamp(c.yaw + c.roll, -1, 1);
+  const rolling = clamp(s.groundSpeed / 8, 0, 1);
+  const weathervane = crosswindFromRight * config.weathervaneFactor * authority;
   s.heading = wrapAngle(
-    s.heading + steer * config.maxGroundSteerRate * clamp(s.speed / 8, 0, 1) * dt,
+    s.heading + (steer * config.maxGroundSteerRate * rolling + weathervane) * dt,
   );
+
+  const direction = headingVector(s.heading);
+  s.x += direction.x * s.groundSpeed * dt;
+  s.z += direction.z * s.groundSpeed * dt;
 
   if (verticalLift > f.weight && s.speed > 0) {
     s.onGround = false;
   }
 }
 
-function stepInAir(s, c, f, authority, dt, config) {
+function stepInAir(s, previous, c, dt, config, env) {
+  // A change in wind (a gust) changes airspeed instantly, before the aircraft can react.
+  const gust = {
+    x: s.wind.x - previous.wind.x,
+    z: s.wind.z - previous.wind.z,
+  };
+  const gustHeadwind = windComponents(gust, s.heading).headwind;
+  s.speed = Math.max(0, s.speed + gustHeadwind);
+
+  const f = computeForces(s, config, env);
+  const authority = controlAuthority(s.speed, config);
   const speed = Math.max(s.speed, 1);
   const cosRoll = Math.cos(s.roll);
   const verticalForce =
@@ -159,11 +199,10 @@ function stepInAir(s, c, f, authority, dt, config) {
   s.speed = Math.max(0, s.speed + acceleration * dt);
   s.flightPath = clamp(s.flightPath + flightPathRate * dt, -Math.PI / 2, Math.PI / 2);
 
-  // The airframe is weathervane-stable: attitude follows the flight path, and with no
-  // elevator input it drifts back to its trimmed angle of attack (as if trimmed for climb).
-  const stability =
-    c.pitch === 0 ? (config.trimAngleOfAttack - f.alpha) * config.pitchStability : 0;
-  // Following the flight path only partially damps the phugoid (slow pitch/speed oscillation).
+  // The airframe is weathervane-stable: attitude partly follows the flight path, and with no
+  // elevator input it drifts back to its trimmed angle of attack.
+  const trimmedAlpha = config.trimAngleOfAttack + s.trim;
+  const stability = c.pitch === 0 ? (trimmedAlpha - f.alpha) * config.pitchStability : 0;
   s.pitch +=
     (flightPathRate * config.flightPathFollow +
       stability +
@@ -179,6 +218,17 @@ function stepInAir(s, c, f, authority, dt, config) {
   s.roll = clamp(s.roll, -config.maxRoll, config.maxRoll);
 
   s.heading = wrapAngle(s.heading + (turnRate + c.yaw * config.maxYawRate) * dt);
+
+  // Ground track = velocity through the air + the air mass's own motion.
+  const horizontalSpeed = s.speed * Math.cos(s.flightPath);
+  const direction = headingVector(s.heading);
+  s.x += (direction.x * horizontalSpeed + s.wind.x) * dt;
+  s.z += (direction.z * horizontalSpeed + s.wind.z) * dt;
+  s.altitude += s.speed * Math.sin(s.flightPath) * dt;
+  s.groundSpeed = Math.hypot(
+    direction.x * horizontalSpeed + s.wind.x,
+    direction.z * horizontalSpeed + s.wind.z,
+  );
 }
 
 function touchDown(s, previous, config) {
@@ -195,10 +245,12 @@ function touchDown(s, previous, config) {
   s.onGround = true;
   s.flightPath = 0;
   s.roll = 0;
+  s.groundSpeed = Math.max(0, s.speed - windComponents(s.wind, s.heading).headwind);
 }
 
 function crash(s, reason) {
   s.crashed = true;
   s.crashReason = reason;
   s.speed = 0;
+  s.groundSpeed = 0;
 }

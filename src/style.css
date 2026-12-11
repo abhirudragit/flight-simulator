@@ -399,3 +399,62 @@ button.primary {
     text-align: center;
   }
 }
+
+.config {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+  padding-bottom: 22px;
+}
+
+.choices {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.choices label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--hud-dim);
+}
+
+.choices select {
+  font: inherit;
+  font-size: 16px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hud);
+}
+
+.choices option {
+  color: #111;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+button.secondary {
+  background: transparent;
+  color: var(--hud);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 8px;
+  padding: 10px 20px;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+@media (max-width: 700px) {
+  .hud-top {
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 96vw;
+  }
+}

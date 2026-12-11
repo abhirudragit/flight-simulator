@@ -50,6 +50,18 @@ export function createAirplaneModel() {
     body.add(strut);
   }
 
+  // Flaps hinge at the trailing edge of the wing, inboard of the wingtips.
+  const flaps = [];
+  for (const side of [-1, 1]) {
+    const hinge = new THREE.Group();
+    hinge.position.set(side * 2.6, 0.95, 0.15);
+    const flap = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.08, 0.45), accent);
+    flap.position.z = 0.22;
+    hinge.add(flap);
+    body.add(hinge);
+    flaps.push(hinge);
+  }
+
   const stabiliser = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.1, 0.9), white);
   stabiliser.position.set(0, 0.1, 3.9);
   body.add(stabiliser);
@@ -93,5 +105,10 @@ export function createAirplaneModel() {
     if (child.isMesh) child.castShadow = true;
   });
 
-  return { root, propeller, cockpitOffset: new THREE.Vector3(0, 2.05, -0.9) };
+  /** Deflects the flap meshes to an angle in degrees. */
+  const setFlapAngle = (degrees) => {
+    for (const hinge of flaps) hinge.rotation.x = THREE.MathUtils.degToRad(degrees);
+  };
+
+  return { root, propeller, setFlapAngle, cockpitOffset: new THREE.Vector3(0, 2.05, -0.9) };
 }

@@ -18,12 +18,17 @@ export class Hud {
       stall: root.querySelector('#hud-stall'),
       brake: root.querySelector('#hud-brake'),
       camera: root.querySelector('#hud-camera'),
+      groundSpeed: root.querySelector('#hud-gs'),
+      wind: root.querySelector('#hud-wind'),
+      flaps: root.querySelector('#hud-flaps'),
+      trim: root.querySelector('#hud-trim'),
+      runway: root.querySelector('#hud-runway'),
     };
     this.attitude = root.querySelector('#hud-attitude').getContext('2d');
   }
 
-  update(state, mission, { braking, cameraMode }) {
-    const m = buildHudModel(state);
+  update(state, mission, { braking, cameraMode, magneticVariation, flaps }) {
+    const m = buildHudModel(state, { magneticVariation, flaps });
     this.el.airspeed.textContent = m.airspeedKnots;
     this.el.altitude.textContent = m.altitudeFeet;
     this.el.verticalSpeed.textContent = `${m.verticalSpeedFpm > 0 ? '+' : ''}${m.verticalSpeedFpm}`;
@@ -35,6 +40,12 @@ export class Hud {
     this.el.stall.hidden = !m.stalling;
     this.el.brake.hidden = !(braking && m.onGround);
     this.el.camera.textContent = cameraMode.toUpperCase();
+    this.el.groundSpeed.textContent = m.groundSpeedKnots;
+    this.el.wind.textContent =
+      m.windFromDeg === null ? 'CALM' : `${formatHeading(m.windFromDeg)}° / ${m.windKnots} kt`;
+    this.el.flaps.textContent = `${m.flapsDeg}°`;
+    this.el.trim.textContent = `${m.trimDeg > 0 ? '+' : ''}${m.trimDeg.toFixed(1)}°`;
+    this.el.runway.textContent = `RWY ${mission.runway.designator}`;
     this.el.message.textContent = mission.message;
     this.el.message.dataset.phase = mission.phase;
     this.drawAttitude(state.pitch, state.roll);
@@ -94,7 +105,7 @@ export function renderResult(panel, mission) {
   const body = panel.querySelector('#result-body');
   if (mission.phase === PHASE.SUCCESS) {
     const r = mission.result;
-    title.textContent = 'Takeoff complete';
+    title.textContent = `Takeoff from runway ${mission.runway.designator} complete`;
     body.innerHTML = `
       <dl>
         <dt>Liftoff speed</dt><dd>${Math.round(r.liftoffSpeedKnots)} kt</dd>
